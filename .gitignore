@@ -1,0 +1,16 @@
+# Binaries & build artifacts
+bin/
+*.exe
+*.test
+*.out
+
+# Local secrets & signing keys (never commit private keys)
+keys/
+*.pem
+*.key
+.env
+configs/config.local.yaml
+
+# IDE
+.vscode/
+.idea/

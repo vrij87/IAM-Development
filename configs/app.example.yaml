@@ -1,0 +1,83 @@
+apiVersion: iam.identity.internal/v1
+kind: AppManifest
+
+# Public issuer base URL (used if OIDC discovery is unreachable, otherwise resolved via /.well-known/openid-configuration)
+issuer: "http://localhost:8080"
+
+tenant:
+  slug: "acme"
+  name: "Acme Corporation"
+
+client:
+  client_id: "acme-web"
+  name: "Acme Web Portal"
+  application_slug: "acme-web"
+  application_name: "Acme Web"
+  client_type: "confidential"          # confidential | public
+  auth_method: "client_secret_basic"   # client_secret_basic | client_secret_post | none
+  allowed_grant_types:
+    - "authorization_code"
+    - "refresh_token"
+    - "client_credentials"
+  allowed_scopes:
+    - "openid"
+    - "profile"
+    - "email"
+  default_scopes:
+    - "openid"
+    - "profile"
+    - "email"
+  allowed_audiences:
+    - "https://api.acme.example.com"
+  redirect_uris:
+    - "http://localhost:3000/api/auth/callback/iam"
+    - "https://app.acme.example.com/callback"
+  access_token_ttl_seconds: 600
+  refresh_token_ttl_seconds: 2592000
+  rate_limit_per_min: 120
+  require_mfa: false
+  require_verified_email: false
+  require_dpop: false
+  allow_refresh_rotation: true
+
+permissions:
+  - name: "orders:read"
+    description: "Read Acme orders"
+  - name: "orders:write"
+    description: "Create and update Acme orders"
+  - name: "orders:delete"
+    description: "Delete Acme orders"
+
+roles:
+  - name: "acme:viewer"
+    description: "Read-only customer/operator role"
+    scope: "app" # app | tenant | global
+    permissions:
+      - "orders:read"
+  - name: "acme:editor"
+    description: "Order editor without delete rights"
+    scope: "app"
+    permissions:
+      - "orders:read"
+      - "orders:write"
+    denied_permissions:
+      - "orders:delete"
+
+groups:
+  - name: "acme-operators"
+    description: "Acme daily operations team"
+    roles:
+      - "acme:editor"
+
+# First org:admin bootstrap user (or add regular app users under `users:`)
+admin_user:
+  email: "admin@acme.example.com"
+  password_env: "ACME_ADMIN_PASSWORD" # if omitted along with `password`, iamctl generates a one-time strong password
+  display_name: "Acme Org Admin"
+  roles:
+    - "org:admin"
+    - "acme:editor"
+  groups:
+    - "acme-operators"
+  attributes:
+    department: "platform"

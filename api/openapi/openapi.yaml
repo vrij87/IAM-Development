@@ -1,0 +1,656 @@
+openapi: 3.1.0
+info:
+  title: Organization Identity & Token Service
+  version: 0.1.0
+  description: Phase 1 Hardened Identity, Multi-Application Client, Session, and Asymmetric Token Service
+servers:
+  - url: http://localhost:8080
+    description: Public Auth & Token Listener
+  - url: http://127.0.0.1:8081
+    description: Internal Admin Listener (mTLS / X-Admin-Secret)
+paths:
+  /healthz:
+    get:
+      summary: Liveness check (Public Listener)
+      responses:
+        "200":
+          description: Service alive
+  /readyz:
+    get:
+      summary: Readiness check verifying PostgreSQL and Redis connectivity (Public Listener)
+      responses:
+        "200":
+          description: Service ready
+        "503":
+          description: Dependency unavailable
+  /.well-known/jwks.json:
+    get:
+      summary: JSON Web Key Set (active and grace-period public keys)
+      responses:
+        "200":
+          description: JWKS document
+  /.well-known/openid-configuration:
+    get:
+      summary: OIDC Discovery document (S256-only PKCE, no implicit/plain flows)
+      responses:
+        "200":
+          description: OpenID Provider Metadata
+  /authorize:
+    get:
+      summary: Standard OAuth 2.1 / OIDC browser authorization endpoint (S256 PKCE, renders strict CSP/CSRF login UI)
+      responses:
+        "200":
+          description: Server-rendered authentication page
+        "302":
+          description: Redirect error to allowlisted redirect_uri for invalid non-redirect parameters
+        "400":
+          description: Invalid client_id or unregistered redirect_uri (no redirect)
+    post:
+      summary: Submit browser login / MFA credentials and redirect 302 with single-use authorization_code
+      responses:
+        "302":
+          description: Redirect back to allowlisted redirect_uri with code and state
+        "403":
+          description: Invalid or expired CSRF/transaction envelope
+  /userinfo:
+    get:
+      summary: Scope-filtered OIDC UserInfo endpoint (requires openid scope, rejects M2M tokens)
+      responses:
+        "200":
+          description: User claims filtered by granted OAuth scopes
+        "403":
+          description: Missing openid scope or non-interactive token
+    post:
+      summary: Scope-filtered OIDC UserInfo endpoint (POST binding)
+      responses:
+        "200":
+          description: User claims filtered by granted OAuth scopes
+  /v1/auth/register:
+    post:
+      summary: Register a user (gated by registration.mode admin_only | invite | open)
+      responses:
+        "201":
+          description: User created
+        "202":
+          description: Accepted (anti-enumeration response in open mode)
+        "403":
+          description: Self-registration disabled
+  /v1/auth/login:
+    post:
+      summary: Authenticate user and issue access JWT + opaque refresh token
+      responses:
+        "200":
+          description: Authenticated session and token pair
+        "429":
+          description: Rate limited or account locked out
+  /v1/auth/refresh:
+    post:
+      summary: Rotate opaque refresh token (or reuse if allow_refresh_rotation is false) and issue fresh access JWT
+      responses:
+        "200":
+          description: Token pair
+  /v1/auth/mfa/verify:
+    post:
+      summary: Verify TOTP or single-use recovery code for an MFA challenge and issue tokens
+      responses:
+        "200":
+          description: Authenticated session and token pair
+  /v1/auth/mfa/enroll:
+    post:
+      summary: Begin TOTP MFA enrollment (returns provisioning URI)
+      responses:
+        "200":
+          description: Pending TOTP enrollment details
+  /v1/auth/mfa/confirm:
+    post:
+      summary: Confirm TOTP MFA enrollment and generate one-time recovery codes
+      responses:
+        "200":
+          description: MFA activated and recovery codes issued
+  /v1/auth/mfa/recovery-codes/regenerate:
+    post:
+      summary: Regenerate one-time recovery codes (requires current MFA code)
+      responses:
+        "200":
+          description: New recovery codes
+  /v1/auth/mfa/disable:
+    post:
+      summary: Disable TOTP MFA (requires current MFA or recovery code)
+      responses:
+        "200":
+          description: MFA disabled
+  /v1/auth/password/forgot:
+    post:
+      summary: Request password recovery (uniform 202 response, transactional outbox event)
+      responses:
+        "202":
+          description: Recovery queued if account exists
+  /v1/auth/password/reset:
+    post:
+      summary: Complete password reset and revoke all active sessions and JWTs
+      responses:
+        "200":
+          description: Password updated
+  /v1/auth/email/verify/request:
+    post:
+      summary: Request email verification challenge for authenticated user
+      responses:
+        "202":
+          description: Verification queued
+  /v1/auth/email/verify/confirm:
+    post:
+      summary: Confirm email ownership with verification token
+      responses:
+        "200":
+          description: Email verified
+  /v1/auth/social/{provider}:
+    get:
+      summary: Initiate OIDC social login (generates CSRF state and nonce)
+      responses:
+        "200":
+          description: Provider authorization URL and state
+  /v1/auth/social/{provider}/callback:
+    get:
+      summary: Complete OIDC social login callback and issue session/tokens or MFA challenge
+      responses:
+        "200":
+          description: Authenticated session or MFA challenge
+  /v1/auth/social/exchange:
+    post:
+      summary: Exchange short-lived social authorization code (from response_mode=redirect) for tokens
+      responses:
+        "200":
+          description: Session tokens or MFA challenge
+  /v1/oauth/authorize:
+    post:
+      summary: Issue short-lived OAuth 2.1 S256 PKCE authorization code for an authenticated user session
+      responses:
+        "200":
+          description: Single-use authorization code
+  /v1/oauth/token:
+    post:
+      summary: OAuth 2.1 token endpoint (authorization_code with S256 PKCE, refresh_token, client_credentials; JSON or form-urlencoded)
+      responses:
+        "200":
+          description: Token pair
+  /v1/users/me/identities:
+    get:
+      summary: List linked external social identities for current user
+      responses:
+        "200":
+          description: External identity list
+  /v1/users/me/identities/{provider}/link/start:
+    get:
+      summary: Initiate PKCE + CSRF state + nonce challenge for authenticated account linking
+      responses:
+        "200":
+          description: Authorization URL and single-use CSRF state
+  /v1/users/me/identities/{provider}/link:
+    post:
+      summary: Complete explicit external social identity link using verified CSRF state, nonce, PKCE verifier, and authorization code
+      responses:
+        "201":
+          description: External identity linked
+  /v1/users/me/identities/{provider}:
+    delete:
+      summary: Unlink an external social identity from current authenticated user (guarded against lockout)
+      responses:
+        "200":
+          description: External identity unlinked
+  /v1/auth/logout:
+    post:
+      summary: Logout current session and revoke tokens
+      responses:
+        "200":
+          description: Logged out
+  /v1/auth/logout-all:
+    post:
+      summary: Revoke all sessions, refresh families, and existing access JWTs for the current user
+      responses:
+        "200":
+          description: All sessions revoked
+  /v1/token/client-credentials:
+    post:
+      summary: Issue M2M access JWT for a confidential client
+      responses:
+        "200":
+          description: Service access token
+  /v1/token/introspect:
+    post:
+      summary: Introspect an access token (RFC 7662; JSON or form-urlencoded)
+      responses:
+        "200":
+          description: Introspection status
+  /v1/token/revoke:
+    post:
+      summary: Revoke a refresh token family or access token JTI owned by the calling client (RFC 7009; JSON or form-urlencoded)
+      responses:
+        "200":
+          description: Revoked
+        "401":
+          description: Unauthorized client or cross-client token ownership mismatch
+  /v1/authz/check:
+    post:
+      summary: Evaluate live RBAC roles, wildcard permissions, and MFA requirement for a user or M2M client
+      responses:
+        "200":
+          description: Policy evaluation decision
+  /v1/users/me:
+    get:
+      summary: Get current authenticated user profile
+      responses:
+        "200":
+          description: User profile
+    patch:
+      summary: Update current user profile
+      responses:
+        "200":
+          description: Updated user profile
+  /v1/users/me/password:
+    post:
+      summary: Change authenticated user password with strength validation and other-session revocation
+      responses:
+        "200":
+          description: Password updated
+  /v1/users/me/authorization:
+    get:
+      summary: Get effective RBAC roles, permissions, and groups for the authenticated user
+      responses:
+        "200":
+          description: User authorization summary
+  /v1/users/me/sessions:
+    get:
+      summary: List active and historical sessions for current user
+      responses:
+        "200":
+          description: Session list
+  /v1/users/me/sessions/{id}:
+    delete:
+      summary: Revoke a specific session owned by current user
+      responses:
+        "200":
+          description: Session revoked
+  /v1/admin/clients:
+    post:
+      summary: Register a confidential or public application client (Admin Listener)
+      responses:
+        "201":
+          description: Client registered
+    get:
+      summary: List registered clients (Admin Listener)
+      responses:
+        "200":
+          description: Client list
+  /v1/admin/clients/{id}:
+    patch:
+      summary: Update client policies, grants, scopes, redirect URIs, or TTLs (Admin Listener)
+      responses:
+        "200":
+          description: Updated client
+  /v1/admin/clients/{id}/secrets/rotate:
+    post:
+      summary: Rotate confidential client secret (Admin Listener)
+      responses:
+        "200":
+          description: New plaintext secret returned once
+  /v1/admin/clients/{id}/secrets:
+    get:
+      summary: List client secret rotation metadata (Admin Listener)
+      responses:
+        "200":
+          description: Secret metadata list
+  /v1/admin/clients/{id}/disable:
+    post:
+      summary: Disable a client (Admin Listener)
+      responses:
+        "200":
+          description: Client disabled
+  /v1/admin/clients/{id}/enable:
+    post:
+      summary: Re-enable a client (Admin Listener)
+      responses:
+        "200":
+          description: Client active
+  /v1/admin/users:
+    post:
+      summary: Provision a user directly (Admin Listener)
+      responses:
+        "201":
+          description: User created
+    get:
+      summary: List users (Admin Listener)
+      responses:
+        "200":
+          description: User list
+  /v1/admin/invites:
+    post:
+      summary: Issue a single-use registration invite token (Admin Listener)
+      responses:
+        "201":
+          description: Invite created
+  /v1/admin/users/{id}/revoke-sessions:
+    post:
+      summary: Revoke all or client-specific sessions for a user (Admin Listener)
+      responses:
+        "200":
+          description: Sessions revoked
+  /v1/admin/users/{id}/status:
+    post:
+      summary: Update user status and immediately invalidate active sessions/JWTs (Admin Listener)
+      responses:
+        "200":
+          description: Status updated
+  /v1/admin/users/{id}/mfa/reset:
+    post:
+      summary: Administrative MFA reset removing active methods/recovery codes and revoking sessions (Admin Listener)
+      responses:
+        "200":
+          description: MFA reset complete
+  /v1/admin/keys:
+    get:
+      summary: List public signing key metadata (Admin Listener)
+      responses:
+        "200":
+          description: Key metadata
+  /v1/admin/keys/rotate:
+    post:
+      summary: Rotate asymmetric JWT signing key (Admin Listener)
+      responses:
+        "200":
+          description: New active key metadata
+  /v1/admin/outbox/dead-letter:
+    get:
+      summary: List dead-lettered transactional outbox events (Admin Listener)
+      responses:
+        "200":
+          description: Dead-letter outbox event list
+  /v1/admin/outbox/{id}/requeue:
+    post:
+      summary: Requeue a dead-lettered outbox event back to pending (Admin Listener)
+      responses:
+        "200":
+          description: Outbox event requeued
+  /v1/admin/permissions:
+    post:
+      summary: Create a custom RBAC permission (Admin Listener)
+      responses:
+        "201":
+          description: Permission created
+    get:
+      summary: List RBAC permissions (Admin Listener)
+      responses:
+        "200":
+          description: Permission list
+  /v1/admin/permissions/{permission}:
+    delete:
+      summary: Delete a custom RBAC permission and cascade revocation (Admin Listener)
+      responses:
+        "200":
+          description: Permission deleted
+  /v1/admin/roles:
+    post:
+      summary: Create an organization or application-scoped RBAC role (Admin Listener)
+      responses:
+        "201":
+          description: Role created
+    get:
+      summary: List RBAC roles with attached allow/deny permissions (Admin Listener)
+      responses:
+        "200":
+          description: Role list
+  /v1/admin/roles/{id}:
+    get:
+      summary: Inspect a single RBAC role (Admin Listener)
+      responses:
+        "200":
+          description: Role details
+    patch:
+      summary: Update a non-system RBAC role (Admin Listener)
+      responses:
+        "200":
+          description: Updated role
+    delete:
+      summary: Delete a non-system RBAC role and cascade revocation (Admin Listener)
+      responses:
+        "200":
+          description: Role deleted
+  /v1/admin/roles/{id}/permissions:
+    post:
+      summary: Attach allow or deny permission grants to a role (Admin Listener)
+      responses:
+        "200":
+          description: Updated role
+  /v1/admin/roles/{id}/permissions/{permission}:
+    delete:
+      summary: Detach a permission from a role (Admin Listener)
+      responses:
+        "200":
+          description: Updated role
+  /v1/admin/users/{id}/roles:
+    post:
+      summary: Assign a permanent or time-bounded role to a user (Admin Listener)
+      responses:
+        "200":
+          description: Role assigned
+  /v1/admin/users/{id}/roles/{role}:
+    delete:
+      summary: Revoke a role from a user and set immediate revocation cutoff (Admin Listener)
+      responses:
+        "200":
+          description: Role revoked
+  /v1/admin/users/{id}/authorization:
+    get:
+      summary: Inspect resolved user roles, permissions, and groups (Admin Listener)
+      responses:
+        "200":
+          description: Effective authorization summary
+  /v1/admin/clients/{id}/roles:
+    post:
+      summary: Assign an RBAC role to an M2M OAuth client (Admin Listener)
+      responses:
+        "200":
+          description: Role assigned
+  /v1/admin/clients/{id}/roles/{role}:
+    delete:
+      summary: Revoke an RBAC role from an M2M OAuth client (Admin Listener)
+      responses:
+        "200":
+          description: Role revoked
+  /v1/admin/clients/{id}/authorization:
+    get:
+      summary: Inspect resolved client roles and permissions (Admin Listener)
+      responses:
+        "200":
+          description: Effective client authorization summary
+  /v1/admin/groups:
+    post:
+      summary: Create a user group (Admin Listener)
+      responses:
+        "201":
+          description: Group created
+    get:
+      summary: List user groups and their assigned roles (Admin Listener)
+      responses:
+        "200":
+          description: Group list
+  /v1/admin/groups/{id}:
+    get:
+      summary: Inspect a group including assigned roles and members (Admin Listener)
+      responses:
+        "200":
+          description: Group details
+    patch:
+      summary: Update a user group (Admin Listener)
+      responses:
+        "200":
+          description: Updated group
+    delete:
+      summary: Delete a group and cascade revocation cutoffs to former members (Admin Listener)
+      responses:
+        "200":
+          description: Group deleted
+  /v1/admin/groups/{id}/members:
+    post:
+      summary: Add a user to a group (Admin Listener)
+      responses:
+        "200":
+          description: Member added
+  /v1/admin/groups/{id}/members/{user_id}:
+    delete:
+      summary: Remove a user from a group and set immediate revocation cutoff (Admin Listener)
+      responses:
+        "200":
+          description: Member removed
+  /v1/admin/groups/{id}/roles:
+    post:
+      summary: Assign a role to a group (Admin Listener)
+      responses:
+        "200":
+          description: Role assigned to group
+  /v1/admin/groups/{id}/roles/{role}:
+    delete:
+      summary: Revoke a role from a group and cascade revocation (Admin Listener)
+      responses:
+        "200":
+          description: Role revoked from group
+  /v1/admin/audit-logs:
+    get:
+      summary: Query tamper-evident hash-chained audit logs with actor, action, target, and date filters (Admin Listener)
+      responses:
+        "200":
+          description: Audit log entries
+  /v1/admin/audit-logs/verify:
+    get:
+      summary: Verify SHA-256 cryptographic hash chain integrity across all audit logs (Admin Listener)
+      responses:
+        "200":
+          description: Verification result
+  /v1/admin/audit-logs/anchor:
+    post:
+      summary: Verify chain and emit a JWS-signed audit anchor checkpoint to the transactional outbox (Admin Listener)
+      responses:
+        "201":
+          description: Signed audit anchor
+  /v1/admin/tenants:
+    post:
+      summary: Provision an isolated organization tenant (Admin Listener)
+      responses:
+        "201":
+          description: Tenant created
+    get:
+      summary: List tenants (Admin Listener)
+      responses:
+        "200":
+          description: Tenant list
+  /v1/admin/users/{id}/attributes:
+    put:
+      summary: Replace custom ABAC attributes on a user (Admin Listener)
+      responses:
+        "200":
+          description: Updated user attributes
+    get:
+      summary: Get custom ABAC attributes for a user (Admin Listener)
+      responses:
+        "200":
+          description: User attributes
+  /v1/admin/policies:
+    post:
+      summary: Create a tenant-scoped ABAC policy (allow or deny condition tree) (Admin Listener)
+      responses:
+        "201":
+          description: Policy created
+    get:
+      summary: List ABAC policies (Admin Listener)
+      responses:
+        "200":
+          description: Policy list
+  /v1/admin/policies/{id}:
+    delete:
+      summary: Delete an ABAC policy (Admin Listener)
+      responses:
+        "200":
+          description: Policy deleted
+  /metrics:
+    get:
+      summary: Prometheus security telemetry counters (Admin Listener only, requires iam:audit:read)
+      responses:
+        "200":
+          description: Prometheus text exposition metrics
+        "403":
+          description: Unauthorized admin caller or missing iam:audit:read
+  /v1/auth/step-up:
+    post:
+      summary: Verify fresh MFA code on active session to elevate auth_time for destructive admin operations
+      responses:
+        "200":
+          description: Fresh step-up access + refresh tokens with updated auth_time
+  /v1/auth/webauthn/register/start:
+    post:
+      summary: Begin FIDO2 Passkey registration (Public Listener, interactive user session)
+      responses:
+        "200":
+          description: WebAuthn credential creation options
+  /v1/auth/webauthn/register/finish:
+    post:
+      summary: Verify WebAuthn attestationObject + clientDataJSON and enroll passkey
+      responses:
+        "201":
+          description: Passkey enrolled
+  /v1/auth/webauthn/login/start:
+    post:
+      summary: Begin FIDO2 Passkey phishing-resistant login
+      responses:
+        "200":
+          description: WebAuthn assertion options
+  /v1/auth/webauthn/login/finish:
+    post:
+      summary: Verify WebAuthn assertion signature + signCount and issue tokens (supports DPoP)
+      responses:
+        "200":
+          description: Authenticated session and token pair
+  /v1/users/me/passkeys:
+    get:
+      summary: List enrolled passkeys for the current user
+      responses:
+        "200":
+          description: Passkey list
+  /v1/users/me/passkeys/{id}:
+    delete:
+      summary: Remove an enrolled passkey
+      responses:
+        "200":
+          description: Passkey removed
+  /v1/users/me/tokens:
+    post:
+      summary: Issue a scoped, strictly expiring Personal Access Token (PAT, forbidden on /v1/admin/*)
+      responses:
+        "201":
+          description: PAT metadata and one-time plaintext token
+    get:
+      summary: List Personal Access Tokens for the current user
+      responses:
+        "200":
+          description: PAT list
+  /v1/users/me/tokens/{id}:
+    delete:
+      summary: Revoke a Personal Access Token immediately
+      responses:
+        "200":
+          description: PAT revoked
+  /v1/admin/approvals:
+    post:
+      summary: Request two-person Dual Control approval for a destructive admin action (Admin Listener)
+      responses:
+        "201":
+          description: Approval request created
+    get:
+      summary: List Dual Control approval requests (Admin Listener)
+      responses:
+        "200":
+          description: Approval list
+  /v1/admin/approvals/{id}/approve:
+    post:
+      summary: Approve a pending Dual Control request from a distinct administrator (Admin Listener)
+      responses:
+        "200":
+          description: Approval granted

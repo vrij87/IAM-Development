@@ -1,0 +1,147 @@
+environment: "dev" # dev or prod (prod enforces non-default secrets, TLS, Redis, PostgreSQL DSN, and non-open registration)
+
+server:
+  address: ":8080"
+  read_timeout: 10s
+  write_timeout: 15s
+  idle_timeout: 60s
+  shutdown_timeout: 15s
+  max_header_bytes: 1048576
+  trusted_proxies: []
+  tls:
+    enabled: false
+    cert_file: ""
+    key_file: ""
+
+issuer: "https://identity.internal"
+
+database:
+  dsn: "postgres://iam:iam_secret@localhost:5432/identity_db?sslmode=disable"
+  max_open_conns: 25
+  max_idle_conns: 5
+  conn_max_lifetime: 30m
+
+redis:
+  addr: "localhost:6379"
+  password: ""
+  db: 0
+  enabled: true
+
+kafka:
+  enabled: false
+  brokers: ["localhost:9092"]
+  topic: "identity.events"
+  relay_interval: 2s
+  batch_size: 50
+  lease_duration: 30s
+  max_attempts: 10
+
+email:
+  enabled: false
+  smtp_host: "localhost"
+  smtp_port: 587
+  from_address: "noreply@identity.internal"
+  username: ""
+  password: ""
+  base_url: "https://identity.internal"
+
+crypto:
+  key_dir: "./keys"
+  signing_algorithm: "RS256" # RS256 or ES256
+  key_grace_period: 24h
+  token_hmac_key_hex: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+  key_encryption_key_hex: "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100"
+  # Dedicated AES-256-GCM KEK for database-stored TOTP secrets (distinct from JWT & State KEKs).
+  mfa_encryption_key_hex: "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
+  mfa_key_version: 1
+  previous_mfa_keys: {}
+  # Dedicated AES-256-GCM key for ephemeral PKCE code_verifiers in OAuth/social state challenges.
+  state_encryption_key_hex: "22334455667788990011aabbccddeeff22334455667788990011aabbccddeeff"
+  state_key_version: 1
+  previous_state_keys: {}
+  argon2_max_concurrency: 8
+  argon2:
+    memory_kib: 65536
+    iterations: 3
+    parallelism: 2
+    salt_length: 16
+    key_length: 32
+
+tokens:
+  access_token_ttl: 10m
+  refresh_token_ttl: 720h # 30 days
+  session_ttl: 720h
+
+mfa:
+  issuer_name: "Organization Identity"
+  challenge_ttl: 5m
+  challenge_max_attempts: 5
+  recovery_code_count: 8
+  totp_period: 30s
+  totp_validity_window: 5m
+
+recovery:
+  reset_token_ttl: 15m
+  email_verify_ttl: 24h
+
+social:
+  state_ttl: 10m
+  providers: []
+  # Example OIDC provider:
+  # - name: "google"
+  #   issuer_url: "https://accounts.google.com"
+  #   auth_url: "https://accounts.google.com/o/oauth2/v2/auth"
+  #   token_url: "https://oauth2.googleapis.com/token"
+  #   userinfo_url: "https://openidconnect.googleapis.com/v1/userinfo"
+  #   jwks_url: "https://www.googleapis.com/oauth2/v3/certs"
+  #   client_id: "your-google-client-id"
+  #   client_secret: "your-google-client-secret"
+  #   redirect_url: "https://identity.internal/v1/auth/social/google/callback"
+  #   scopes: ["openid", "profile", "email"]
+
+registration:
+  mode: "admin_only" # admin_only | invite | open (open is forbidden in prod)
+  rate_limit_max: 10
+  rate_limit_window: 1h
+  invite_ttl: 72h
+
+rate_limit:
+  login_max_attempts: 5
+  login_account_max_attempts: 10
+  login_ip_max_attempts: 30
+  login_window: 15m
+  account_lockout_duration: 5m
+  admin_max_attempts: 60
+  admin_window: 1m
+
+admin:
+  address: "127.0.0.1:8081"
+  tls:
+    enabled: false
+    cert_file: ""
+    key_file: ""
+    client_ca_file: ""
+  bootstrap_admin_secret: "dev-bootstrap-admin-secret-change-me"
+  disable_bootstrap_secret: false
+  step_up_max_age: 5m
+  require_dual_control: false
+
+cors:
+  # Explicit browser origins allowed to call the public listener only (never wildcards '*', never on adminMux).
+  allowed_origins: []
+  allow_credentials: false
+
+webauthn:
+  rp_id: "identity.internal"
+  rp_name: "Organization Identity"
+  allowed_origins:
+    - "https://identity.internal"
+    - "http://localhost:8080"
+  require_user_verification: false
+
+pat:
+  max_ttl: 2160h # 90 days max (never-expiring PATs are forbidden)
+
+maintenance:
+  sweep_interval: 15m
+  attempt_retention: 2160h # 90 days

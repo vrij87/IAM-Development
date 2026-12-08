@@ -1,0 +1,141 @@
+# Production Configuration Reference for identity-service
+# Inject secret values at runtime using environment variable overrides (applyEnvOverrides):
+#   IAM_DATABASE_DSN, IAM_REDIS_PASSWORD, IAM_SMTP_USERNAME, IAM_SMTP_PASSWORD,
+#   IAM_TOKEN_HMAC_KEY, IAM_KEY_ENCRYPTION_KEY, IAM_MFA_ENCRYPTION_KEY, IAM_STATE_ENCRYPTION_KEY
+environment: "prod"
+
+server:
+  address: ":8443"
+  read_timeout: 10s
+  write_timeout: 15s
+  idle_timeout: 60s
+  shutdown_timeout: 15s
+  max_header_bytes: 1048576
+  # Replace with exact load-balancer / reverse-proxy CIDRs (Nginx, ALB, Envoy, Cloudflare)
+  trusted_proxies:
+    - "10.0.0.0/8"
+  tls:
+    enabled: true
+    cert_file: "/etc/iam/tls/server.crt"
+    key_file: "/etc/iam/tls/server.key"
+
+issuer: "https://auth.example.com"
+
+database:
+  # Always require TLS in production (sslmode=disable is rejected when environment=prod; override via IAM_DATABASE_DSN)
+  dsn: "postgres://iam:replace-via-IAM_DATABASE_DSN@pg.internal:5432/identity_db?sslmode=require"
+  max_open_conns: 25
+  max_idle_conns: 5
+  conn_max_lifetime: 30m
+
+redis:
+  addr: "redis.internal:6379"
+  password: "" # Inject via IAM_REDIS_PASSWORD
+  db: 0
+  enabled: true
+
+kafka:
+  enabled: true
+  brokers: ["kafka-1.internal:9092", "kafka-2.internal:9092"]
+  topic: "identity.events"
+  relay_interval: 2s
+  batch_size: 50
+  lease_duration: 30s
+  max_attempts: 10
+
+email:
+  enabled: true
+  smtp_host: "smtp.example.com"
+  smtp_port: 587
+  from_address: "noreply@example.com"
+  username: "" # Inject via IAM_SMTP_USERNAME
+  password: "" # Inject via IAM_SMTP_PASSWORD
+  base_url: "https://auth.example.com"
+
+crypto:
+  key_dir: "/var/lib/iam/keys"
+  signing_algorithm: "ES256"
+  key_grace_period: 24h
+  # Inject 4 DISTINCT 64-char hex keys via IAM_TOKEN_HMAC_KEY, IAM_KEY_ENCRYPTION_KEY,
+  # IAM_MFA_ENCRYPTION_KEY, and IAM_STATE_ENCRYPTION_KEY
+  token_hmac_key_hex: ""
+  key_encryption_key_hex: ""
+  mfa_encryption_key_hex: ""
+  mfa_key_version: 1
+  previous_mfa_keys: {}
+  state_encryption_key_hex: ""
+  state_key_version: 1
+  previous_state_keys: {}
+  argon2_max_concurrency: 8
+  argon2:
+    memory_kib: 65536
+    iterations: 3
+    parallelism: 2
+    salt_length: 16
+    key_length: 32
+
+tokens:
+  access_token_ttl: 10m
+  refresh_token_ttl: 720h
+  session_ttl: 720h
+
+mfa:
+  issuer_name: "Example Corp Identity"
+  challenge_ttl: 5m
+  challenge_max_attempts: 5
+  recovery_code_count: 8
+  totp_period: 30s
+  totp_validity_window: 5m
+
+recovery:
+  reset_token_ttl: 15m
+  email_verify_ttl: 24h
+
+registration:
+  mode: "invite" # Never use "open" in prod (enforced by Validate)
+  rate_limit_max: 10
+  rate_limit_window: 1h
+  invite_ttl: 72h
+
+rate_limit:
+  login_max_attempts: 5
+  login_account_max_attempts: 10
+  login_ip_max_attempts: 30
+  login_window: 15m
+  account_lockout_duration: 5m
+  admin_max_attempts: 60
+  admin_window: 1m
+
+admin:
+  address: "127.0.0.1:8081"
+  tls:
+    enabled: true
+    cert_file: "/etc/iam/tls/admin.crt"
+    key_file: "/etc/iam/tls/admin.key"
+    client_ca_file: "/etc/iam/tls/admin-client-ca.crt" # mTLS for operator/CLI access
+  # Disable static bootstrap secret once initial org:admin and iamctl onboarding are complete
+  bootstrap_admin_secret: ""
+  disable_bootstrap_secret: true
+  step_up_max_age: 5m
+  require_dual_control: true
+
+cors:
+  # Explicit HTTPS browser SPA origins on public listener only (never enabled on adminMux)
+  allowed_origins:
+    - "https://app.example.com"
+  allow_credentials: false
+
+webauthn:
+  rp_id: "auth.example.com"
+  rp_name: "Example Corp Identity"
+  allowed_origins:
+    - "https://auth.example.com"
+    - "https://app.example.com"
+  require_user_verification: true
+
+pat:
+  max_ttl: 2160h
+
+maintenance:
+  sweep_interval: 15m
+  attempt_retention: 2160h
